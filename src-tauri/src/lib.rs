@@ -15,6 +15,7 @@ pub fn run() {
             character::get_random_characters,
             upscale::upscale_image,
             templates::get_templates,
+            templates::open_templates_dir,
             danbooru::random_danbooru_anime_posts,
             danbooru::search_danbooru_posts,
             image::fetch_card_image,

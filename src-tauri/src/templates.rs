@@ -2,6 +2,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
+use tauri_plugin_opener::OpenerExt;
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -219,6 +220,16 @@ pub fn get_templates(app: AppHandle) -> Result<Vec<Template>, String> {
     }
 
     Ok(templates)
+}
+
+#[tauri::command]
+pub fn open_templates_dir(app: AppHandle) -> Result<String, String> {
+    let templates_dir = resolve_templates_dir(&app)?;
+    let templates_dir_str = templates_dir.to_string_lossy().to_string();
+    app.opener()
+        .open_path(templates_dir_str.clone(), None::<&str>)
+        .map_err(|error| format!("Не удалось открыть папку шаблонов {templates_dir_str}: {error}"))?;
+    Ok(templates_dir_str)
 }
 
 pub fn cleanup_templates(app: &AppHandle) -> Result<(), String> {

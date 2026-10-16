@@ -832,8 +832,51 @@ select:focus-visible {
   text-align: center;
 }
 
-.template-select {
+.template-select-block {
   margin-bottom: 11px;
+}
+
+.template-select-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.template-select-row .template-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.template-folder-button {
+  width: 32px;
+  flex: 0 0 32px;
+  min-height: 32px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #293249;
+  border-radius: 6px;
+  color: #aeb7ce;
+  background: #171f30;
+  cursor: pointer;
+}
+
+.template-folder-button:hover:not(:disabled) {
+  border-color: #514ce0;
+  color: white;
+  background: #1e2540;
+}
+
+.template-folder-button:disabled {
+  opacity: .6;
+  cursor: default;
+}
+
+.template-folder-error {
+  margin: 5px 0 0;
+  color: #ff8d9a;
+  font-size: 9px;
+  overflow-wrap: anywhere;
 }
 
 .select-wrap {
