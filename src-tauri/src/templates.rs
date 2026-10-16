@@ -96,12 +96,18 @@ pub struct Template {
     pub layers: Vec<Layer>,
 }
 
-fn resolve_templates_dir(app: &AppHandle) -> Result<PathBuf, String> {
+/// Встроенные шаблоны (только чтение): в проде лежат в resource_dir,
+/// при `tauri dev` — рядом с исходниками. После установки на Linux
+/// resource_dir принадлежит root, поэтому писать туда нельзя.
+fn bundled_templates_dirs(app: &AppHandle) -> Vec<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
 
     // В prod (собрано) ресурсы лежат в resource_dir; в dev это target/debug.
     if let Ok(resource_dir) = app.path().resource_dir() {
-        candidates.push(resource_dir.join("templates"));
+        let bundled = resource_dir.join("templates");
+        if !candidates.contains(&bundled) {
+            candidates.push(bundled);
+        }
     }
 
     // Дополнительно ищем рядом с исходниками (актуально при `tauri dev`).
@@ -110,21 +116,97 @@ fn resolve_templates_dir(app: &AppHandle) -> Result<PathBuf, String> {
         candidates.push(source_dir);
     }
 
-    for dir in candidates {
-        if dir.is_dir() {
-            return Ok(dir);
-        }
-    }
-
-    Err("Папка templates не найдена (ни в resource_dir, ни рядом с исходниками)".into())
+    candidates.into_iter().filter(|dir| dir.is_dir()).collect()
 }
 
-fn extract_root(app: &AppHandle) -> Result<PathBuf, String> {
+/// Пользовательская папка шаблонов с правами на запись:
+/// `app_data_dir/templates` (Linux: `~/.local/share/<id>/templates`).
+/// Сюда пользователь кладёт новые `.card` через файловый менеджер.
+fn user_templates_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app
         .path()
         .app_data_dir()
         .map_err(|error| error.to_string())?
         .join("templates"))
+}
+
+fn list_card_archives(dir: &std::path::Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut archives: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_file())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("card"))
+        .collect();
+    archives.sort();
+    archives
+}
+
+/// Копирует недостающие `.card` из встроенных папок в пользовательскую.
+/// Существующие файлы пользователя никогда не перезаписывает.
+/// Возвращает число скопированных файлов.
+fn seed_missing_archives(bundled_dirs: &[PathBuf], user_dir: &std::path::Path) -> Result<usize, String> {
+    let mut copied = 0usize;
+    for bundled_dir in bundled_dirs {
+        for archive_path in list_card_archives(bundled_dir) {
+            let Some(file_name) = archive_path.file_name() else {
+                continue;
+            };
+            let destination = user_dir.join(file_name);
+            if destination.exists() {
+                continue;
+            }
+            std::fs::copy(&archive_path, &destination).map_err(|error| {
+                format!(
+                    "Не удалось скопировать шаблон {} в {}: {error}",
+                    archive_path.display(),
+                    destination.display()
+                )
+            })?;
+            copied += 1;
+        }
+    }
+    Ok(copied)
+}
+
+/// Создаёт пользовательскую папку (если её нет), чистит остатки старой
+/// распаковки и докопировывает встроенные шаблоны при первом запуске.
+fn ensure_user_templates_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let user_dir = user_templates_dir(app)?;
+    std::fs::create_dir_all(&user_dir).map_err(|error| {
+        format!(
+            "Не удалось создать папку шаблонов {}: {error}",
+            user_dir.display()
+        )
+    })?;
+
+    // Миграция со старой версии: раньше `app_data/templates` использовалась
+    // под временную распаковку. Убираем её остатки (каталоги с manifest.json),
+    // сами `.card` пользователя не трогаем.
+    if let Ok(entries) = std::fs::read_dir(&user_dir) {
+        for entry in entries.filter_map(|entry| entry.ok()) {
+            let path = entry.path();
+            if path.is_dir() && path.join("manifest.json").is_file() {
+                let _ = std::fs::remove_dir_all(&path);
+            }
+        }
+    }
+
+    let bundled = bundled_templates_dirs(app);
+    seed_missing_archives(&bundled, &user_dir)?;
+
+    Ok(user_dir)
+}
+
+fn extract_root(app: &AppHandle) -> Result<PathBuf, String> {
+    // Временная распаковка — отдельно от пользовательских `.card`,
+    // чтобы очистка при выходе не удаляла шаблоны пользователя.
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("templates-extracted"))
 }
 
 /// Читает PNG с диска и возвращает data URL (base64). Надёжнее asset-протокола:
@@ -142,7 +224,7 @@ fn read_asset_as_data_url(path: &PathBuf) -> Result<String, String> {
 
 #[tauri::command]
 pub fn get_templates(app: AppHandle) -> Result<Vec<Template>, String> {
-    let templates_dir = resolve_templates_dir(&app)?;
+    let templates_dir = ensure_user_templates_dir(&app)?;
     let extract_root = extract_root(&app)?;
 
     // Распаковываем архив заново каждый запуск, чтобы шаблоны всегда были свежими.
@@ -151,12 +233,7 @@ pub fn get_templates(app: AppHandle) -> Result<Vec<Template>, String> {
     }
     std::fs::create_dir_all(&extract_root).map_err(|error| error.to_string())?;
 
-    let mut archives: Vec<PathBuf> = std::fs::read_dir(&templates_dir)
-        .map_err(|error| error.to_string())?
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("card"))
-        .collect();
-    archives.sort();
+    let archives = list_card_archives(&templates_dir);
 
     let mut templates = Vec::with_capacity(archives.len());
 
@@ -224,7 +301,9 @@ pub fn get_templates(app: AppHandle) -> Result<Vec<Template>, String> {
 
 #[tauri::command]
 pub fn open_templates_dir(app: AppHandle) -> Result<String, String> {
-    let templates_dir = resolve_templates_dir(&app)?;
+    // Открываем пользовательскую папку (создаём при необходимости),
+    // чтобы новые `.card` можно было положить без прав root.
+    let templates_dir = ensure_user_templates_dir(&app)?;
     let templates_dir_str = templates_dir.to_string_lossy().to_string();
     app.opener()
         .open_path(templates_dir_str.clone(), None::<&str>)
@@ -352,6 +431,78 @@ mod tests {
         assert!(read_asset_as_data_url(&dir.join("missing.png")).is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn fresh_test_dirs(tag: &str) -> (PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!(
+            "acs-seed-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let bundled = base.join("bundled");
+        let user = base.join("user");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&bundled).unwrap();
+        std::fs::create_dir_all(&user).unwrap();
+        (bundled, user)
+    }
+
+    #[test]
+    fn lists_only_card_archives_sorted() {
+        let (bundled, _user) = fresh_test_dirs("list");
+        std::fs::write(bundled.join("b.card"), [1u8]).unwrap();
+        std::fs::write(bundled.join("a.card"), [2u8]).unwrap();
+        std::fs::write(bundled.join("notes.txt"), [3u8]).unwrap();
+        std::fs::create_dir_all(bundled.join("nested.card")).unwrap();
+
+        let archives = list_card_archives(&bundled);
+        assert_eq!(archives.len(), 2);
+        assert_eq!(archives[0].file_name().unwrap(), "a.card");
+        assert_eq!(archives[1].file_name().unwrap(), "b.card");
+
+        let base = bundled.parent().unwrap().to_path_buf();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn seeds_missing_archives_without_overwriting_user_files() {
+        let (bundled, user) = fresh_test_dirs("seed");
+        std::fs::write(bundled.join("default.card"), b"bundled-default").unwrap();
+        std::fs::write(bundled.join("extra.card"), b"bundled-extra").unwrap();
+        // Пользователь уже положил/изменил свой default.card — его трогать нельзя.
+        std::fs::write(user.join("default.card"), b"user-edited").unwrap();
+
+        let copied = seed_missing_archives(&[bundled.clone()], &user).expect("seeding должен проходить");
+        assert_eq!(copied, 1);
+        assert_eq!(std::fs::read(user.join("default.card")).unwrap(), b"user-edited");
+        assert_eq!(std::fs::read(user.join("extra.card")).unwrap(), b"bundled-extra");
+
+        // Повторный запуск ничего не копирует.
+        let copied_again = seed_missing_archives(&[bundled.clone()], &user).expect("повторный seeding");
+        assert_eq!(copied_again, 0);
+
+        let base = bundled.parent().unwrap().to_path_buf();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn seeds_from_first_bundled_dir_only_once() {
+        let (bundled, user) = fresh_test_dirs("multi");
+        let second = bundled.parent().unwrap().join("bundled2");
+        std::fs::create_dir_all(&second).unwrap();
+        std::fs::write(bundled.join("same.card"), b"first").unwrap();
+        std::fs::write(second.join("same.card"), b"second").unwrap();
+
+        let copied = seed_missing_archives(&[bundled.clone(), second.clone()], &user)
+            .expect("seeding должен проходить");
+        assert_eq!(copied, 1);
+        assert_eq!(std::fs::read(user.join("same.card")).unwrap(), b"first");
+
+        let base = bundled.parent().unwrap().to_path_buf();
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
 
