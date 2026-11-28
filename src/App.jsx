@@ -5,7 +5,7 @@ import TopBar from "./components/layout/TopBar";
 import StatusBar from "./components/layout/StatusBar";
 import TemplatePanel from "./components/template/TemplatePanel";
 import UpscalerPanel from "./components/upscaler/UpscalerPanel";
-import { IMAGE_CATALOG, CARD_RARITIES } from "./data/images";
+import { IMAGE_CATALOG } from "./data/images";
 import { useTemplates } from "./hooks/useTemplates";
 import { useImageSearch } from "./hooks/useImageSearch";
 import { useCardSettings } from "./hooks/useCardSettings";
@@ -27,7 +27,7 @@ function App() {
     const images = useMemo(() => (source !== "online" ? IMAGE_CATALOG : search.onlineImages ?? []), [source, search.onlineImages]);
     const selectedImage = images.find((i) => i.id === search.selectedImageId) ?? (source === "online" ? search.selectedImageData : IMAGE_CATALOG[0]);
     const template = useMemo(() => templates.find((t) => t.id === raw.templateId) ?? templates[0] ?? null, [templates, raw.templateId]);
-    const rarities = useMemo(() => (template?.assets?.rarities ? CARD_RARITIES.filter((r) => template.assets.rarities[r]) : null), [template]);
+    const rarities = useMemo(() => (template?.assets?.rarities ? Object.keys(template.assets.rarities) : []), [template]);
     const settings = useMemo(() => (rarities?.length && !rarities.includes(raw.rarity) ? { ...raw, rarity: rarities[rarities.length - 1] } : raw), [raw, rarities]);
     const originalSrc = search.localArtwork || selectedImage.src;
     const upSrc = upscaler.upscaledImageData || (search.localArtwork ? search.localArtworkData : selectedImage.src);

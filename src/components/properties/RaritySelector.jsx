@@ -1,7 +1,5 @@
-import { CARD_RARITIES } from "../../data/images";
-
 export function RaritySelector({ value, availableRarities, onChange }) {
-    const options = availableRarities?.length ? availableRarities : CARD_RARITIES;
+    const options = availableRarities?.length ? availableRarities : [];
     return (
         <section className="property-section rarity-section">
             <h3>Редкость</h3>
