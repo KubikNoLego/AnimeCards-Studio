@@ -25,7 +25,7 @@ export function formatBytes(bytes) {
 export function buildCardFileName({ cardName, imageName, templateId, rarity, shiny }) {
     const baseName = (cardName ?? imageName ?? "card").trim() || "card";
     const shinyPart = shiny ? "(shiny)" : "";
-    return [`card_`, baseName, rarity, shinyPart]
+    return [`card`, baseName, rarity, shinyPart]
         .filter(Boolean)
         .join("_")
         .replace(/[\\/:*?"<>|]+/g, "-");

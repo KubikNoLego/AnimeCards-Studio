@@ -16,7 +16,7 @@ export function UpscaleStage({ isUpscaling, hasUpscaledImage, imageName }) {
             ) : (
                 <div className="upscale-stage-message idle">
                     <Sparkles size={20} />
-                    <span>{imageName}</span>
+                    <span>{imageName ? imageName.split(".")[0] : ""}</span>
                 </div>
             )}
         </div>
